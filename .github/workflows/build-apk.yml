@@ -1,0 +1,125 @@
+name: Compilar y publicar APK de Contigo
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Aceptar licencias de Android SDK
+        run: |
+          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
+      - name: Configurar Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Caché de respaldo para keystore de firma consistente
+        uses: actions/cache@v4
+        with:
+          path: contigo-release.jks
+          key: contigo-release-keystore-v1
+
+      - name: Preparar keystore persistente (permite actualizar sin desinstalar)
+        env:
+          CONTIGO_KEYSTORE_BASE64: ${{ secrets.CONTIGO_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          STORE_PASS="${KEYSTORE_PASSWORD:-contigo2026}"
+          KEY_PASS="${KEY_PASSWORD:-contigo2026}"
+          if [ -n "$CONTIGO_KEYSTORE_BASE64" ]; then
+            printf '%s' "$CONTIGO_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > contigo-release.jks
+            echo "Keystore restaurado desde el secreto CONTIGO_KEYSTORE_BASE64."
+          elif [ ! -f contigo-release.jks ]; then
+            keytool -genkeypair -v \
+              -keystore contigo-release.jks \
+              -storepass "$STORE_PASS" \
+              -alias contigo \
+              -keypass "$KEY_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Contigo Pareja,O=Contigo,C=ES"
+            echo "Se generó contigo-release.jks y se guardará en caché para conservar la misma firma en futuras actualizaciones."
+          else
+            echo "Usando contigo-release.jks persistente desde caché."
+          fi
+
+      - name: Calcular versión automática incremental
+        id: ver
+        run: |
+          CODE=$((100 + GITHUB_RUN_NUMBER))
+          NAME="1.0.${GITHUB_RUN_NUMBER}"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Ejecutar pruebas unitarias y compilar APK Release
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          UPDATE_MANIFEST_URL: ${{ secrets.UPDATE_MANIFEST_URL }}
+          APP_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          APP_VERSION_NAME: ${{ steps.ver.outputs.name }}
+          KEYSTORE_PATH: contigo-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: >
+          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon
+          -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          -Dorg.gradle.workers.max=2
+
+      - name: Empaquetar APK y version.json para actualización automática
+        id: pkg
+        run: |
+          mkdir -p release-dist
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          APK_NAME="Contigo-v${{ steps.ver.outputs.name }}.apk"
+          cp "$APK_SRC" "release-dist/$APK_NAME"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/v${{ steps.ver.outputs.name }}/$APK_NAME"
+          cat > release-dist/version.json <<EOF
+          {
+            "versionCode": ${{ steps.ver.outputs.code }},
+            "versionName": "${{ steps.ver.outputs.name }}",
+            "apkUrl": "$APK_URL",
+            "releaseNotes": "Actualización automática v${{ steps.ver.outputs.name }} (compilación ${{ steps.ver.outputs.code }})"
+          }
+          EOF
+          echo "apk_path=release-dist/$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar GitHub Release (fuente de actualización en la app)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.ver.outputs.name }}"
+          gh release create "$TAG" \
+            "${{ steps.pkg.outputs.apk_path }}" \
+            "release-dist/version.json" \
+            --title "Contigo $TAG" \
+            --notes "Nueva versión lista para descargar automáticamente desde la app Contigo."
+
+      - name: Subir APK descargable en Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: Contigo-Pareja-APK
+          path: ${{ steps.pkg.outputs.apk_path }}
+          if-no-files-found: error

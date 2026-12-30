@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left soft cream heart -->
+    <path
+        android:fillColor="#FDF8F5"
+        android:fillAlpha="0.96"
+        android:pathData="M45,67 C45,67 27,54.8 27,42.5 C27,36.2 31.8,31.5 37.6,31.5 C41.2,31.5 44.2,33.4 45,35.6 C45.8,33.4 48.8,31.5 52.4,31.5 C58.2,31.5 63,36.2 63,42.5 C63,54.8 45,67 45,67 Z" />
+    <!-- Right interlocking warm gold/blush heart -->
+    <path
+        android:fillColor="#F9E1D6"
+        android:fillAlpha="0.88"
+        android:strokeColor="#C26148"
+        android:strokeWidth="1.6"
+        android:pathData="M63,75.5 C63,75.5 45,63.3 45,51 C45,44.7 49.8,40 55.6,40 C59.2,40 62.2,41.9 63,44.1 C63.8,41.9 66.8,40 70.4,40 C76.2,40 81,44.7 81,51 C81,63.3 63,75.5 63,75.5 Z" />
+</vector>
